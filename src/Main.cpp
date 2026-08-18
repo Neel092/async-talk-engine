@@ -1,6 +1,6 @@
 #include <iostream>
 #include <string>
-
+using namespace std;
 #include "Network/Server.hpp"
 #include "Network/Client.hpp"
 
@@ -8,11 +8,11 @@ int main(int argc, char *argv[])
 {
     if (argc != 2)
     {
-        std::cerr << "Usage: " << argv[0] << " <server|client>\n";
+        cout << "Usage: " << argv[0] << " <server|client>\n";
         return 1;
     }
 
-    std::string mode = argv[1];
+    string mode = argv[1];
 
     if (mode == "server")
     {
@@ -24,8 +24,8 @@ int main(int argc, char *argv[])
     }
     else
     {
-        std::cerr << "Invalid mode: " << mode << "\n";
-        std::cerr << "Usage: " << argv[0] << " <server|client>\n";
+        cout << "Invalid mode: " << mode << "\n";
+        cout << "Usage: " << argv[0] << " <server|client>\n";
         return 1;
     }
 
