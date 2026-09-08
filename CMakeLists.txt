@@ -10,7 +10,6 @@ add_executable(async-talk
     src/Network/Server.cpp
     src/Network/Client.cpp
     src/Network/Message.cpp
-    src/Network/tpool.cpp
 )
 
 add_executable(Message_test
@@ -26,9 +25,4 @@ target_include_directories(async-talk
 target_include_directories(Message_test
     PRIVATE
     ${PROJECT_SOURCE_DIR}/include
-)
-
-target_link_libraries(async-talk
-    PRIVATE
-    pthread
 )
