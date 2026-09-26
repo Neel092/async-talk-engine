@@ -82,6 +82,32 @@ void handleLogin(shared_ptr<Session> session, const Message &msg)
 
     Message ackMsg(MessageType::LOGIN_ACK, ackPayload);
     session->send(ackMsg);
+
+    if (session->isAuthenticated())
+    {
+        // Broadcast USER_JOINED event to all other clients (Step 7)
+        Message joinMsg = Message::createUserJoinedMessage(session->getUsername());
+        g_registry.broadcast(session->getId(), joinMsg);
+    }
+}
+
+void cleanupSession(shared_ptr<Session> session, const string &reason)
+{
+    uint64_t clientId = session->getId();
+    bool wasAuth = session->isAuthenticated();
+    string username = session->getUsername();
+
+    session->setState(ConnectionState::TERMINATED);
+    g_registry.remove(clientId);
+
+    cout << "[Session " << clientId << "] Connection closed (" << reason << ")." << endl;
+
+    if (wasAuth && !username.empty())
+    {
+        // Broadcast USER_LEFT event to all remaining clients (Step 7)
+        Message leftMsg = Message::createUserLeftMessage(username);
+        g_registry.broadcast(clientId, leftMsg);
+    }
 }
 
 void handleData(shared_ptr<Session> session,
@@ -93,23 +119,17 @@ void handleData(shared_ptr<Session> session,
 
     if (error)
     {
-        if (error == asio::error::eof || error == asio::error::connection_reset)
-        {
-            cout << "[Session " << clientId << "] Disconnected." << endl;
-        }
-        else
-        {
-            cerr << "[Session " << clientId << "] Read error: " << error.message() << endl;
-        }
-        session->setState(ConnectionState::TERMINATED);
-        g_registry.remove(clientId);
+        string reason = (error == asio::error::eof || error == asio::error::connection_reset)
+                            ? "disconnected"
+                            : error.message();
+        cleanupSession(session, reason);
         return;
     }
 
     if (data->empty())
     {
         cerr << "[Session " << clientId << "] Invalid empty frame" << endl;
-        g_registry.remove(clientId);
+        cleanupSession(session, "empty frame");
         return;
     }
 
@@ -132,8 +152,7 @@ void handleData(shared_ptr<Session> session,
             }
             else if (msg.getType() == MessageType::TERMINATE)
             {
-                session->setState(ConnectionState::TERMINATED);
-                g_registry.remove(clientId);
+                cleanupSession(session, "client requested terminate");
                 return;
             }
             else
@@ -146,13 +165,25 @@ void handleData(shared_ptr<Session> session,
         {
             if (msg.getType() == MessageType::MSG)
             {
-                // Broadcast chat message to other authenticated clients
                 g_registry.broadcast(clientId, msg);
+            }
+            else if (msg.getType() == MessageType::JOIN)
+            {
+                string room = msg.getPayload();
+                cout << "[Session " << clientId << "] User '" << session->getUsername() << "' joined room '" << room << "'" << endl;
+                Message roomJoinedMsg = Message::createUserJoinedMessage(session->getUsername() + " joined room " + room);
+                g_registry.broadcast(clientId, roomJoinedMsg);
+            }
+            else if (msg.getType() == MessageType::LEAVE)
+            {
+                string room = msg.getPayload();
+                cout << "[Session " << clientId << "] User '" << session->getUsername() << "' left room '" << room << "'" << endl;
+                Message roomLeftMsg = Message::createUserLeftMessage(session->getUsername() + " left room " + room);
+                g_registry.broadcast(clientId, roomLeftMsg);
             }
             else if (msg.getType() == MessageType::TERMINATE)
             {
-                session->setState(ConnectionState::TERMINATED);
-                g_registry.remove(clientId);
+                cleanupSession(session, "client requested terminate");
                 return;
             }
             else if (msg.getType() == MessageType::LOGIN)
@@ -166,7 +197,6 @@ void handleData(shared_ptr<Session> session,
         cerr << "[Session " << clientId << "] Error processing message: " << e.what() << endl;
     }
 
-    // Continue reading next header from this client if not terminated
     if (session->getState() != ConnectionState::TERMINATED)
     {
         startReadHeader(session);
@@ -182,16 +212,10 @@ void handleHeader(shared_ptr<Session> session,
 
     if (error)
     {
-        if (error == asio::error::eof || error == asio::error::connection_reset)
-        {
-            cout << "[Session " << clientId << "] Disconnected." << endl;
-        }
-        else
-        {
-            cerr << "[Session " << clientId << "] Header read error: " << error.message() << endl;
-        }
-        session->setState(ConnectionState::TERMINATED);
-        g_registry.remove(clientId);
+        string reason = (error == asio::error::eof || error == asio::error::connection_reset)
+                            ? "disconnected"
+                            : error.message();
+        cleanupSession(session, reason);
         return;
     }
 
@@ -204,8 +228,7 @@ void handleHeader(shared_ptr<Session> session,
     if (length == 0 || length > MAX_FRAME_SIZE)
     {
         cerr << "[Session " << clientId << "] Invalid frame length: " << length << " bytes" << endl;
-        session->setState(ConnectionState::TERMINATED);
-        g_registry.remove(clientId);
+        cleanupSession(session, "invalid frame length");
         return;
     }
 
@@ -218,6 +241,7 @@ void handleHeader(shared_ptr<Session> session,
             handleData(session, data, error, bytes_read);
         });
 }
+
 
 void startReadHeader(shared_ptr<Session> session)
 {

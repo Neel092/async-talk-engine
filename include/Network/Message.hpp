@@ -15,7 +15,16 @@ enum class MessageType : uint8_t
     TERMINATE = 0x06
 };
 
+
+enum class MsgSubtype : uint8_t
+{
+    CHAT = 0x01,
+    USER_JOINED = 0x02,
+    USER_LEFT = 0x03
+};
+
 std::string messageTypeToString(MessageType type);
+
 
 class Message
 {
@@ -48,4 +57,28 @@ public:
 
     static void appendString(std::vector<uint8_t> &buf, const std::string &str);
     static std::string readString(const std::vector<uint8_t> &buf, size_t &offset);
+
+    static Message createChatMessage(const std::string &text)
+    {
+        std::vector<uint8_t> data;
+        data.push_back(static_cast<uint8_t>(MsgSubtype::CHAT));
+        data.insert(data.end(), text.begin(), text.end());
+        return Message(MessageType::MSG, data);
+    }
+
+    static Message createUserJoinedMessage(const std::string &username)
+    {
+        std::vector<uint8_t> data;
+        data.push_back(static_cast<uint8_t>(MsgSubtype::USER_JOINED));
+        data.insert(data.end(), username.begin(), username.end());
+        return Message(MessageType::MSG, data);
+    }
+
+    static Message createUserLeftMessage(const std::string &username)
+    {
+        std::vector<uint8_t> data;
+        data.push_back(static_cast<uint8_t>(MsgSubtype::USER_LEFT));
+        data.insert(data.end(), username.begin(), username.end());
+        return Message(MessageType::MSG, data);
+    }
 };

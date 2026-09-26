@@ -28,9 +28,29 @@ void clientReadData(shared_ptr<asio::ip::tcp::socket> socket, shared_ptr<vector<
         vector<uint8_t> bodyPayload(data->begin() + 1, data->end());
         Message msg = Message::decodeBody(type, bodyPayload);
 
-        cout << "\r[Received - " << messageTypeToString(msg.getType()) << "]: "
-             << msg.getPayload() << endl
-             << "> " << flush;
+        if (msg.getType() == MessageType::MSG && !msg.getRawPayload().empty())
+        {
+            uint8_t subtype = msg.getRawPayload()[0];
+            string content(msg.getRawPayload().begin() + 1, msg.getRawPayload().end());
+
+            if (subtype == static_cast<uint8_t>(MsgSubtype::USER_JOINED))
+            {
+                cout << "\r*** User " << content << " joined the chat ***\n> " << flush;
+            }
+            else if (subtype == static_cast<uint8_t>(MsgSubtype::USER_LEFT))
+            {
+                cout << "\r*** User " << content << " left the chat ***\n> " << flush;
+            }
+            else // CHAT (0x01) or standard
+            {
+                cout << "\r" << content << "\n> " << flush;
+            }
+        }
+        else
+        {
+            cout << "\r[" << messageTypeToString(msg.getType()) << "]: "
+                 << msg.getPayload() << "\n> " << flush;
+        }
     }
     catch (const std::exception &e)
     {
@@ -40,6 +60,7 @@ void clientReadData(shared_ptr<asio::ip::tcp::socket> socket, shared_ptr<vector<
 
     clientReadHeader(socket);
 }
+
 
 void clientReadHeader(shared_ptr<asio::ip::tcp::socket> socket)
 {
@@ -205,8 +226,9 @@ void client()
         }
 
         string formattedMsg = username + ": " + line;
-        Message msg(MessageType::MSG, formattedMsg);
+        Message msg = Message::createChatMessage(formattedMsg);
         auto encoded = make_shared<vector<uint8_t>>(msg.encode());
+
 
         // Send message to server
         asio::post(io, [socket, encoded]()
