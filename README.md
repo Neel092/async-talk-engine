@@ -32,7 +32,7 @@ graph TD
 ```
 
 <details>
-<summary><b>Click to expand draw.io / Mermaid XML diagram code</b></summary>
+<summary><b>Click to expand draw.io / Mermaid XML diagram code for System Architecture</b></summary>
 
 ```xml
 <mxfile host="app.diagrams.net">
@@ -95,6 +95,38 @@ AsyncTalk implements a strict binary application-level wire protocol specified i
 Every frame transmitted over TCP consists of a **4-byte Big-Endian Length header**, followed by a **1-byte Message Type**, and `N` bytes of payload:
 
 ![Message Framing](./Docs/message_framing.png)
+
+| Field | Size | Byte Order | Description |
+| :--- | :--- | :--- | :--- |
+| **Length** | 4 bytes | Big-Endian (`uint32_t`) | Number of bytes in `Type + Payload` |
+| **Type** | 1 byte | `uint8_t` | Identifies `MessageType` enum |
+| **Payload** | N bytes | Raw Bytes | Type-specific binary message data |
+
+<details>
+<summary><b>Click to expand draw.io XML code for Wire Frame Format</b></summary>
+
+```xml
+<mxfile host="app.diagrams.net">
+  <diagram name="Message Framing">
+    <mxGraphModel dx="800" dy="400" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="len" value="Length (4 Bytes)&#xa;uint32_t (big-endian)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="100" y="160" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="type" value="Type (1 Byte)&#xa;MessageType enum" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="280" y="160" width="140" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="payload" value="Payload (N Bytes)&#xa;Type-specific payload data" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="420" y="160" width="260" height="60" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+```
+</details>
 
 ### LOGIN Payload Encoding
 For authentication requests (`LOGIN`), strings are serialized using `uint16_t` network byte-order length prefixes:
