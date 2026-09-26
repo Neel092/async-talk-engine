@@ -9,27 +9,31 @@
 #include <asio.hpp>
 
 #include "Network/Server.hpp"
+#include "Network/Message.hpp"
 
 using namespace std;
 
-// Maxi frame sz we allow
-// 1 MB
-constexpr uint32_t MAX_FRAME_SIZE = 1024 * 1024;
+constexpr uint32_t MAX_FRAME_SIZE = 1024 * 1024; // 1 MB max frame size
 
-// Handle completed data read
+void startReadHeader(shared_ptr<asio::ip::tcp::socket> socket);
 
-void handleData(shared_ptr<asio::ip::tcp::socket> socket, shared_ptr<vector<uint8_t>> data,
-                const asio::error_code &error, size_t bytes_read)
+void handleData(shared_ptr<asio::ip::tcp::socket> socket,
+                shared_ptr<vector<uint8_t>> data,
+                const asio::error_code &error,
+                size_t bytes_read)
 {
     if (error)
     {
-        cerr << "Data read error: " << error.message() << endl;
+        if (error == asio::error::eof || error == asio::error::connection_reset)
+        {
+            cout << "Client disconnected." << endl;
+        }
+        else
+        {
+            cerr << "Data read error: " << error.message() << endl;
+        }
         return;
     }
-
-    cout << "Data received: " << bytes_read << " bytes" << endl;
-
-    // Atleast one byte is required for msg type
 
     if (data->empty())
     {
@@ -37,147 +41,111 @@ void handleData(shared_ptr<asio::ip::tcp::socket> socket, shared_ptr<vector<uint
         return;
     }
 
-    // first byte = msg type
-    uint8_t type = (*data)[0];
+    try
+    {
+        uint8_t rawType = (*data)[0];
+        MessageType type = static_cast<MessageType>(rawType);
+        vector<uint8_t> bodyPayload(data->begin() + 1, data->end());
+        Message msg = Message::decodeBody(type, bodyPayload);
 
-    cout << "Msg type: " << static_cast<int>(type) << endl;
+        cout << "Received msg type: " << messageTypeToString(msg.getType())
+             << " (" << static_cast<int>(msg.getType()) << ")"
+             << ", payload size: " << msg.getRawPayload().size() << " bytes" << endl;
+        cout << "Payload content: " << msg.getPayload() << endl;
+    }
+    catch (const std::exception &e)
+    {
+        cerr << "Error decoding message payload: " << e.what() << endl;
+    }
 
-    // Remaining bytes = payload
-    string payload(data->begin() + 1, data->end());
-
-    cout << "Payload: " << payload << endl;
-
-    cout << "Complete message received from client." << endl;
+    // Continue reading next header from this client
+    startReadHeader(socket);
 }
 
-// Handle completed header read
-
-void handleHeader(shared_ptr<asio::ip::tcp::socket> socket, shared_ptr<array<uint8_t, 4>> header,
-                  const asio::error_code &error, size_t bytes_read)
+void handleHeader(shared_ptr<asio::ip::tcp::socket> socket,
+                  shared_ptr<array<uint8_t, 4>> header,
+                  const asio::error_code &error,
+                  size_t bytes_read)
 {
     if (error)
     {
-        cerr << "Header read error: " << error.message() << endl;
+        if (error == asio::error::eof || error == asio::error::connection_reset)
+        {
+            cout << "Client disconnected." << endl;
+        }
+        else
+        {
+            cerr << "Header read error: " << error.message() << endl;
+        }
         return;
     }
 
-    cout << "Header received: " << bytes_read << " bytes" << endl;
-
-    // Decode 4byte network order lgth to host order
-
     uint32_t length = 0;
-
     for (size_t i = 0; i < 4; ++i)
     {
         length = (length << 8) | (*header)[i];
     }
 
-    cout << "Frame length: " << length << " bytes" << endl;
-
-    // Validate frame length
-
-    if (length == 0)
+    if (length == 0 || length > MAX_FRAME_SIZE)
     {
-        cerr << "Invalid frame, length cannot be zero" << endl;
+        cerr << "Invalid frame length: " << length << " bytes" << endl;
         return;
     }
 
-    if (length > MAX_FRAME_SIZE)
-    {
-        cerr << "Invalid frame,frame too large" << endl;
-        return;
-    }
-
-    // Create buffer for Type + Payload
-
-    auto data =
-        make_shared<vector<uint8_t>>(length);
-
-    // Read type + Payload
-
+    auto data = make_shared<vector<uint8_t>>(length);
     asio::async_read(
         *socket,
         asio::buffer(*data),
-        [socket, data](
-            const asio::error_code &error,
-            size_t bytes_read)
+        [socket, data](const asio::error_code &error, size_t bytes_read)
         {
-            handleData(
-                socket,
-                data,
-                error,
-                bytes_read);
+            handleData(socket, data, error, bytes_read);
         });
 }
 
-// Handle completed client connection
-
-void handleAccept(shared_ptr<asio::ip::tcp::socket> socket, const asio::error_code &error)
+void startReadHeader(shared_ptr<asio::ip::tcp::socket> socket)
 {
-    if (error)
-    {
-        cerr << "Accept error: " << error.message() << endl;
-        return;
-    }
-
-    cout << "Client connected!" << endl;
-
-    // Create 4byte header buffer
-
-    auto header =
-        make_shared<array<uint8_t, 4>>();
-
-    // Read the header
-
+    auto header = make_shared<array<uint8_t, 4>>();
     asio::async_read(
         *socket,
         asio::buffer(*header),
-        [socket, header](
-            const asio::error_code &error,
-            size_t bytes_read)
+        [socket, header](const asio::error_code &error, size_t bytes_read)
         {
-            handleHeader(
-                socket,
-                header,
-                error,
-                bytes_read);
+            handleHeader(socket, header, error, bytes_read);
         });
 }
 
-// Server
+void startAccept(asio::ip::tcp::acceptor &acceptor, asio::io_context &io)
+{
+    auto socket = make_shared<asio::ip::tcp::socket>(io);
+    acceptor.async_accept(
+        *socket,
+        [&acceptor, &io, socket](const asio::error_code &error)
+        {
+            if (!error)
+            {
+                cout << "Client connected from " << socket->remote_endpoint() << endl;
+                startReadHeader(socket);
+            }
+            else
+            {
+                cerr << "Accept error: " << error.message() << endl;
+            }
+
+            // Immediately post next accept so server keeps accepting clients
+            startAccept(acceptor, io);
+        });
+}
 
 void server()
 {
-    // Create ASIO event context
     asio::io_context io;
+    asio::ip::tcp::endpoint endpoint(asio::ip::tcp::v4(), 8080);
+    asio::ip::tcp::acceptor acceptor(io, endpoint);
+    acceptor.set_option(asio::ip::tcp::acceptor::reuse_address(true));
 
-    // Define where server listens
-    asio::ip::tcp::endpoint endpoint(
-        asio::ip::tcp::v4(),
-        8080);
+    cout << "Server listening on port 8080..." << endl;
 
-    // Create listening socket
-    asio::ip::tcp::acceptor acceptor(
-        io,
-        endpoint);
+    startAccept(acceptor, io);
 
-    // Create socket for incoming client
-    auto socket =
-        make_shared<asio::ip::tcp::socket>(io);
-
-    cout << "Waiting for client..." << endl;
-
-    // Accept client async
-    acceptor.async_accept(
-        *socket,
-        [socket](
-            const asio::error_code &error)
-        {
-            handleAccept(
-                socket,
-                error);
-        });
-
-    // Start ASIO event loop
     io.run();
 }
