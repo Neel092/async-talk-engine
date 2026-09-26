@@ -1,26 +1,21 @@
 # AsyncTalk Engine: C++ Asynchronous TCP Chat Server
 
-[![Build and Test](https://github.com/Neel092/async-talk/actions/workflows/build.yml/badge.svg)](https://github.com/Neel092/async-talk/actions/workflows/build.yml)
+[![Build and Test](https://github.com/Neel092/async-talk/actions/workflows/build.yml/badge.svg)](https://github.com/Neel092/async-talk-engine/blob/main/.github/workflows/build.yml)
 
 **AsyncTalk** is a high-performance, multithreaded asynchronous TCP chat server and non-blocking terminal client written in C++17 using the **Asio** C++ library, featuring custom binary length-prefixed protocol framing, thread-safe session state machine management, and SQLite-backed message history persistence.
 
 ---
 
-## 1. Architecture & Protocol Sequence
+## 1. Architecture & Protocol Layering
 
 AsyncTalk separates TCP byte-stream transport handling from higher-level chat protocol message parsing and connection state management:
 
-![Transport vs Protocol Separation](./Docs/image-3.png)
+![Architecture](./Docs/Architecture.png)
 
-### Multi-Client Interaction Sequence
-The sequence diagram below illustrates the message interaction lifecycle between clients (`Client A`, `Client B`, `Client C`) and the `Server`:
+### Sequence Diagram
+The sequence diagram below illustrates the complete connection lifecycle and message interaction flow:
 
-![Multi-Client Sequence Diagram](./Docs/image-1.png)
-
-### Complete System Protocol Sequence
-The complete end-to-end system sequence diagram covers connection lifecycle across `Client A`, `Server`, `Session Manager`, `Chat Room`, `SQLite Database`, `Client B`, and `Client C`:
-
-![Full System Sequence Diagram](./Docs/Final_sequence_diagram.png)
+![Sequence Diagram](./Docs/sequence_diagram.png)
 
 ---
 
@@ -31,7 +26,7 @@ AsyncTalk implements a strict binary application-level wire protocol specified i
 ### Message Frame Structure
 Every frame transmitted over TCP consists of a **4-byte Big-Endian Length header**, followed by a **1-byte Message Type**, and `N` bytes of payload:
 
-![Message Frame Structure](./Docs/message_framing.png)
+![Message Framing](./Docs/message_framing.png)
 
 ### LOGIN Payload Encoding
 For authentication requests (`LOGIN`), strings are serialized using `uint16_t` network byte-order length prefixes:
