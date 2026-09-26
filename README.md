@@ -10,43 +10,70 @@ AsyncTalk separates TCP byte-stream transport handling from higher-level chat pr
 
 ![Transport vs Protocol Separation](./Docs/image-3.png)
 
-### High-Level Architecture
-```text
-+-----------------------------------------------------------------------------------+
-|                                 AsyncTalk Architecture                             |
-+-----------------------------------------------------------------------------------+
-|                                                                                   |
-|  [ Client 1 ] <----+                                                              |
-|                    |                                                              |
-|  [ Client 2 ] <----+---> (TCP Sockets)                                            |
-|                    |        |                                                     |
-|  [ Client N ] <----+        v                                                     |
-|                     +---------------------------------------------------------+   |
-|                     |                  Asio io_context                        |   |
-|                     +---------------------------------------------------------+   |
-|                                     |                   |                         |
-|             +-----------------------+                   +-----------------------+ |
-|             v                                                                   v |
-|   [ Worker Thread 1 ]   [ Worker Thread 2 ]   [ Worker Thread 3 ]   [ Worker Thread 4 ]
-|             |                                                                     |
-|             +-----------------------+---------------------------------------------+
-|                                     |
-|                                     v
-|                     +---------------------------------------------------------+
-|                     |                    ClientRegistry                       |
-|                     |  - std::mutex-protected std::map<uint64_t, Session>     |
-|                     +---------------------------------------------------------+
-|                                     |
-|                                     +---> [ Connection State Machine ]
-|                                     |     (UNAUTHENTICATED -> AUTHENTICATED)
-|                                     |
-|                                     v
-|                     +---------------------------------------------------------+
-|                     |              DatabaseManager (SQLite3)                  |
-|                     |  - Table: messages (id, sender, content, timestamp)     |
-|                     +---------------------------------------------------------+
-+-----------------------------------------------------------------------------------+
+### System Architecture Diagram
+
+```mermaid
+graph TD
+    Client1[Client 1] -->|TCP Socket| IoContext[Asio io_context Event Loop]
+    Client2[Client 2] -->|TCP Socket| IoContext
+    ClientN[Client N] -->|TCP Socket| IoContext
+
+    subgraph ThreadPool[ThreadPool - 4 Worker Threads]
+        T1[Worker Thread 1]
+        T2[Worker Thread 2]
+        T3[Worker Thread 3]
+        T4[Worker Thread 4]
+    end
+
+    IoContext --> ThreadPool
+    ThreadPool --> Registry[ClientRegistry - std::mutex Map]
+    Registry --> StateMachine[Connection State Machine: UNAUTHENTICATED -> AUTHENTICATED]
+    Registry --> DB[DatabaseManager - SQLite3 Persistence]
 ```
+
+<details>
+<summary><b>Click to expand draw.io / Mermaid XML diagram code</b></summary>
+
+```xml
+<mxfile host="app.diagrams.net">
+  <diagram name="AsyncTalk Architecture">
+    <mxGraphModel dx="1000" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="client" value="TCP Clients" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="60" y="140" width="120" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="asio" value="Asio io_context &amp; Event Loop" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="240" y="140" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="pool" value="4 Worker Threads (io.run)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="470" y="140" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="registry" value="ClientRegistry &amp; Session State" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="470" y="250" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="db" value="DatabaseManager (SQLite3)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="470" y="360" width="180" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="client" target="asio">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="asio" target="pool">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="pool" target="registry">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="registry" target="db">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+```
+</details>
 
 ### Multi-Client Interaction Sequence Diagram
 The sequence diagram below illustrates the exact message flow between multiple clients (`Client A`, `Client B`, `Client C`) and the `Server`:
@@ -68,13 +95,6 @@ AsyncTalk implements a strict binary application-level wire protocol specified i
 Every frame transmitted over TCP consists of a **4-byte Big-Endian Length header**, followed by a **1-byte Message Type**, and `N` bytes of payload:
 
 ![Message Framing](./Docs/message_framing.png)
-
-```text
-+--------------------+------------------+------------------------------+
-| Length (4 bytes)   | Type (1 byte)    | Payload (N bytes)            |
-| uint32_t (big-end) | MessageType enum | Type-specific binary payload |
-+--------------------+------------------+------------------------------+
-```
 
 ### LOGIN Payload Encoding
 For authentication requests (`LOGIN`), strings are serialized using `uint16_t` network byte-order length prefixes:
