@@ -52,6 +52,23 @@ void handleData(shared_ptr<asio::ip::tcp::socket> socket,
              << " (" << static_cast<int>(msg.getType()) << ")"
              << ", payload size: " << msg.getRawPayload().size() << " bytes" << endl;
         cout << "Payload content: " << msg.getPayload() << endl;
+
+        // Step 2: Async echo write-back
+        auto encoded = make_shared<vector<uint8_t>>(msg.encode());
+        asio::async_write(
+            *socket,
+            asio::buffer(*encoded),
+            [socket, encoded](const asio::error_code &ec, size_t bytes_transferred)
+            {
+                if (ec)
+                {
+                    cerr << "Async write echo error: " << ec.message() << endl;
+                }
+                else
+                {
+                    cout << "Echoed " << bytes_transferred << " bytes back to client." << endl;
+                }
+            });
     }
     catch (const std::exception &e)
     {
@@ -60,6 +77,7 @@ void handleData(shared_ptr<asio::ip::tcp::socket> socket,
 
     // Continue reading next header from this client
     startReadHeader(socket);
+
 }
 
 void handleHeader(shared_ptr<asio::ip::tcp::socket> socket,
