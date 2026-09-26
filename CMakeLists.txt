@@ -17,12 +17,22 @@ add_executable(Message_test
     src/Network/Message.cpp
 )
 
+add_executable(Registry_test
+    tests/Registry_test.cpp
+    src/Network/Message.cpp
+)
+
 target_include_directories(async-talk
     PRIVATE
     ${PROJECT_SOURCE_DIR}/include
 )
 
 target_include_directories(Message_test
+    PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+)
+
+target_include_directories(Registry_test
     PRIVATE
     ${PROJECT_SOURCE_DIR}/include
 )
