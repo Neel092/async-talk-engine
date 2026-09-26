@@ -260,7 +260,7 @@ The client should:
 
 A typical connection follows this sequence:
 
-![alt text](./Docs/image-1.png)
+![alt text](./Docs/Final_sequence_diagram.png)
 
 ---
 
