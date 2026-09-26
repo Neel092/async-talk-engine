@@ -15,12 +15,14 @@
 #include "Network/Registry.hpp"
 #include "Network/Session.hpp"
 #include "Network/Logger.hpp"
+#include "Network/Database.hpp"
 
 using namespace std;
 
 constexpr uint32_t MAX_FRAME_SIZE = 1024 * 1024; // 1 MB max frame size
 
 static ClientRegistry g_registry;
+static DatabaseManager g_db;
 
 // In-memory user credentials database. Future work: real password hashing (e.g. bcrypt/Argon2)
 static map<string, string> g_userDb = {
@@ -86,6 +88,15 @@ void handleLogin(shared_ptr<Session> session, const Message &msg)
 
     if (session->isAuthenticated())
     {
+        // Replay last 20 messages from SQLite database to newly logged in user (Step 11)
+        auto history = g_db.getLastMessages(20);
+        for (const auto &rec : history)
+        {
+            string histText = rec.sender + ": " + rec.content;
+            Message histMsg = Message::createChatMessage("[History] " + histText);
+            session->send(histMsg);
+        }
+
         // Broadcast USER_JOINED event to all other clients (Step 7)
         Message joinMsg = Message::createUserJoinedMessage(session->getUsername());
         g_registry.broadcast(session->getId(), joinMsg);
@@ -165,6 +176,24 @@ void handleData(shared_ptr<Session> session,
         {
             if (msg.getType() == MessageType::MSG)
             {
+                // Save chat message to SQLite database (Step 11)
+                if (!msg.getRawPayload().empty())
+                {
+                    uint8_t subtype = msg.getRawPayload()[0];
+                    if (subtype == static_cast<uint8_t>(MsgSubtype::CHAT))
+                    {
+                        string content(msg.getRawPayload().begin() + 1, msg.getRawPayload().end());
+                        // Strip "username: " prefix if present for clean database storage
+                        string chatText = content;
+                        size_t colonPos = content.find(": ");
+                        if (colonPos != string::npos)
+                        {
+                            chatText = content.substr(colonPos + 2);
+                        }
+                        g_db.saveMessage(session->getUsername(), chatText);
+                    }
+                }
+
                 g_registry.broadcast(clientId, msg);
             }
             else if (msg.getType() == MessageType::JOIN)
@@ -284,7 +313,9 @@ void server()
     asio::ip::tcp::acceptor acceptor(io, endpoint);
     acceptor.set_option(asio::ip::tcp::acceptor::reuse_address(true));
 
-    LOG_INFO("Server listening on port 8080 with 4 thread workers...");
+    g_db.init("chat_history.db");
+
+    LOG_INFO("Server listening on port 8080 with 4 thread workers and SQLite history persistence...");
 
     startAccept(acceptor, io);
 
