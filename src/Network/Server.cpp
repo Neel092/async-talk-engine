@@ -14,6 +14,7 @@
 #include "Network/Message.hpp"
 #include "Network/Registry.hpp"
 #include "Network/Session.hpp"
+#include "Network/Logger.hpp"
 
 using namespace std;
 
@@ -42,7 +43,7 @@ void handleLogin(shared_ptr<Session> session, const Message &msg)
 
         if (g_registry.isUsernameLoggedIn(username))
         {
-            cout << "[Session " << session->getId() << "] Login failed: username '" << username << "' already logged in." << endl;
+            LOG_ERROR("[Session " << session->getId() << "] Login failed: username '" << username << "' already logged in.");
             ackPayload[0] = 0x02; // Username already logged in
         }
         else
@@ -65,18 +66,18 @@ void handleLogin(shared_ptr<Session> session, const Message &msg)
                 session->setState(ConnectionState::AUTHENTICATED);
                 session->setUsername(username);
                 ackPayload[0] = 0x00; // Success
-                cout << "[Session " << session->getId() << "] User '" << username << "' logged in successfully." << endl;
+                LOG_INFO("[Session " << session->getId() << "] User '" << username << "' logged in successfully.");
             }
             else
             {
-                cout << "[Session " << session->getId() << "] Login failed: invalid credentials for '" << username << "'." << endl;
+                LOG_ERROR("[Session " << session->getId() << "] Login failed: invalid credentials for '" << username << "'.");
                 ackPayload[0] = 0x01; // Invalid credentials
             }
         }
     }
     catch (const std::exception &e)
     {
-        cerr << "[Session " << session->getId() << "] Malformed LOGIN payload: " << e.what() << endl;
+        LOG_ERROR("[Session " << session->getId() << "] Malformed LOGIN payload: " << e.what());
         ackPayload[0] = 0x03; // Server error
     }
 
@@ -100,7 +101,7 @@ void cleanupSession(shared_ptr<Session> session, const string &reason)
     session->setState(ConnectionState::TERMINATED);
     g_registry.remove(clientId);
 
-    cout << "[Session " << clientId << "] Connection closed (" << reason << ")." << endl;
+    LOG_INFO("[Session " << clientId << "] Connection closed (" << reason << ").");
 
     if (wasAuth && !username.empty())
     {
@@ -128,7 +129,7 @@ void handleData(shared_ptr<Session> session,
 
     if (data->empty())
     {
-        cerr << "[Session " << clientId << "] Invalid empty frame" << endl;
+        LOG_ERROR("[Session " << clientId << "] Invalid empty frame");
         cleanupSession(session, "empty frame");
         return;
     }
@@ -140,8 +141,7 @@ void handleData(shared_ptr<Session> session,
         vector<uint8_t> bodyPayload(data->begin() + 1, data->end());
         Message msg = Message::decodeBody(type, bodyPayload);
 
-        cout << "[Session " << clientId << "] Message type: " << messageTypeToString(msg.getType())
-             << " (" << static_cast<int>(msg.getType()) << ")" << endl;
+        LOG_INFO("[Session " << clientId << "] Received type: " << messageTypeToString(msg.getType()));
 
         // Connection State Machine enforcement (PROTOCOL.md Section 13 & 14)
         if (session->getState() == ConnectionState::UNAUTHENTICATED)
@@ -157,8 +157,8 @@ void handleData(shared_ptr<Session> session,
             }
             else
             {
-                cerr << "[Session " << clientId << "] Rejected message type "
-                     << messageTypeToString(msg.getType()) << ": client unauthenticated." << endl;
+                LOG_ERROR("[Session " << clientId << "] Rejected message type "
+                          << messageTypeToString(msg.getType()) << ": client unauthenticated.");
             }
         }
         else if (session->getState() == ConnectionState::AUTHENTICATED)
@@ -170,14 +170,14 @@ void handleData(shared_ptr<Session> session,
             else if (msg.getType() == MessageType::JOIN)
             {
                 string room = msg.getPayload();
-                cout << "[Session " << clientId << "] User '" << session->getUsername() << "' joined room '" << room << "'" << endl;
+                LOG_INFO("[Session " << clientId << "] User '" << session->getUsername() << "' joined room '" << room << "'");
                 Message roomJoinedMsg = Message::createUserJoinedMessage(session->getUsername() + " joined room " + room);
                 g_registry.broadcast(clientId, roomJoinedMsg);
             }
             else if (msg.getType() == MessageType::LEAVE)
             {
                 string room = msg.getPayload();
-                cout << "[Session " << clientId << "] User '" << session->getUsername() << "' left room '" << room << "'" << endl;
+                LOG_INFO("[Session " << clientId << "] User '" << session->getUsername() << "' left room '" << room << "'");
                 Message roomLeftMsg = Message::createUserLeftMessage(session->getUsername() + " left room " + room);
                 g_registry.broadcast(clientId, roomLeftMsg);
             }
@@ -188,13 +188,13 @@ void handleData(shared_ptr<Session> session,
             }
             else if (msg.getType() == MessageType::LOGIN)
             {
-                cerr << "[Session " << clientId << "] Rejected LOGIN: already authenticated." << endl;
+                LOG_ERROR("[Session " << clientId << "] Rejected LOGIN: already authenticated.");
             }
         }
     }
     catch (const std::exception &e)
     {
-        cerr << "[Session " << clientId << "] Error processing message: " << e.what() << endl;
+        LOG_ERROR("[Session " << clientId << "] Error processing message: " << e.what());
     }
 
     if (session->getState() != ConnectionState::TERMINATED)
@@ -227,7 +227,7 @@ void handleHeader(shared_ptr<Session> session,
 
     if (length == 0 || length > MAX_FRAME_SIZE)
     {
-        cerr << "[Session " << clientId << "] Invalid frame length: " << length << " bytes" << endl;
+        LOG_ERROR("[Session " << clientId << "] Invalid frame length: " << length << " bytes");
         cleanupSession(session, "invalid frame length");
         return;
     }
@@ -241,7 +241,6 @@ void handleHeader(shared_ptr<Session> session,
             handleData(session, data, error, bytes_read);
         });
 }
-
 
 void startReadHeader(shared_ptr<Session> session)
 {
@@ -265,12 +264,12 @@ void startAccept(asio::ip::tcp::acceptor &acceptor, asio::io_context &io)
             if (!error)
             {
                 auto session = g_registry.add(socket);
-                cout << "[Session " << session->getId() << "] Connected from " << socket->remote_endpoint() << endl;
+                LOG_INFO("[Session " << session->getId() << "] Connected from " << socket->remote_endpoint());
                 startReadHeader(session);
             }
             else
             {
-                cerr << "Accept error: " << error.message() << endl;
+                LOG_ERROR("Accept error: " << error.message());
             }
 
             // Immediately post next accept
@@ -285,7 +284,7 @@ void server()
     asio::ip::tcp::acceptor acceptor(io, endpoint);
     acceptor.set_option(asio::ip::tcp::acceptor::reuse_address(true));
 
-    cout << "Server listening on port 8080 with 4 thread workers..." << endl;
+    LOG_INFO("Server listening on port 8080 with 4 thread workers...");
 
     startAccept(acceptor, io);
 
