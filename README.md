@@ -1,5 +1,7 @@
 # AsyncTalk Engine: C++ Asynchronous TCP Chat Server
 
+[![Build and Test](https://github.com/Neel092/async-talk/actions/workflows/build.yml/badge.svg)](https://github.com/Neel092/async-talk/actions/workflows/build.yml)
+
 **AsyncTalk** is a high-performance, multithreaded asynchronous TCP chat server and non-blocking terminal client written in C++17 using the **Asio** C++ library, featuring custom binary length-prefixed protocol framing, thread-safe session state machine management, and SQLite-backed message history persistence.
 
 ---
@@ -65,14 +67,15 @@ In **AsyncTalk's Asynchronous I/O** architecture:
 
 ---
 
-## 4. Build & Run Instructions
+## 4. Build, Docker & Run Instructions
 
 ### Prerequisites
 - C++17 compatible compiler (`g++` >= 9 or `clang` >= 10)
 - CMake >= 3.16
 - Standalone Asio headers (included via CMake path or system package `libasio-dev`)
+- Docker & Docker Compose (optional, for containerization)
 
-### Building the Project
+### Local Build (Native)
 ```bash
 # Clone and enter directory
 cd async-talk
@@ -84,18 +87,14 @@ cmake -B build
 cmake --build build
 ```
 
-### Running the Server
+### Running Server & Clients (Native)
 ```bash
+# Terminal 1: Run Server
 ./build/async-talk server
-```
-The server will start listening on port `8080` with 4 worker threads and SQLite history persistence enabled.
 
-### Running Clients
-Open separate terminal windows and launch clients:
-```bash
+# Terminal 2: Run Client
 ./build/async-talk client
 ```
-Enter username (e.g. `alice`) and password (`password123`).
 
 ### Running Unit Test Suites
 ```bash
@@ -106,9 +105,38 @@ Enter username (e.g. `alice`) and password (`password123`).
 ./build/Registry_test
 ```
 
+### Docker Containerization
+
+#### Build and Run with Docker Compose
+```bash
+# Build and start server container
+docker compose up --build -d
+
+# Check server container logs
+docker compose logs -f
+```
+
+#### Manual Docker Commands
+```bash
+# Build image
+docker build -t async-talk:latest .
+
+# Run server container
+docker run -d -p 8080:8080 --name async-talk-server async-talk:latest
+```
+
 ---
 
-## 5. Known Limitations & Future Work
+## 5. CI/CD Pipeline
+
+The project includes an automated **GitHub Actions CI/CD Pipeline** defined in `.github/workflows/build.yml`. On every push and pull request to `main`:
+1. Sets up an Ubuntu build environment with `g++`, `cmake`, and `libasio-dev`.
+2. Configures and compiles the project binaries.
+3. Executes all unit test suites (`Message_test` and `Registry_test`) to ensure zero regression.
+
+---
+
+## 6. Known Limitations & Future Work
 
 - **TLS Encryption (`asio::ssl`)**: Communication currently uses plain TCP. Adding TLS requires wrapping sockets in `asio::ssl::stream<asio::ip::tcp::socket>` with self-signed certificate generation (`openssl req -x509 -newkey rsa:2048 -keyout server.key -out server.crt -days 365 -nodes`).
 - **Real Password Hashing**: Passwords are currently validated using an in-memory map. Production implementation should integrate bcrypt or Argon2 password hashing.

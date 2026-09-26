@@ -1,0 +1,4 @@
+build/
+chat_history.db
+.git
+.github

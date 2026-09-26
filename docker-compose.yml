@@ -1,0 +1,11 @@
+version: '3.8'
+
+services:
+  async-talk-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: async-talk-server
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
