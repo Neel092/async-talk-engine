@@ -1,0 +1,134 @@
+# AsyncTalk Engine: C++ Asynchronous TCP Chat Server
+
+**AsyncTalk** is a high-performance, multithreaded asynchronous TCP chat server and non-blocking terminal client written in C++17 using the **Asio** C++ library, featuring custom binary length-prefixed protocol framing, thread-safe session state machine management, and SQLite-backed message history persistence.
+
+---
+
+## 1. Architecture Overview
+
+```text
++-----------------------------------------------------------------------------------+
+|                                 AsyncTalk Architecture                             |
++-----------------------------------------------------------------------------------+
+|                                                                                   |
+|  [ Client 1 ] <----+                                                              |
+|                    |                                                              |
+|  [ Client 2 ] <----+---> (TCP Sockets)                                            |
+|                    |        |                                                     |
+|  [ Client N ] <----+        v                                                     |
+|                     +---------------------------------------------------------+   |
+|                     |                  Asio io_context                        |   |
+|                     +---------------------------------------------------------+   |
+|                                     |                   |                         |
+|             +-----------------------+                   +-----------------------+ |
+|             v                                                                   v |
+|   [ Worker Thread 1 ]   [ Worker Thread 2 ]   [ Worker Thread 3 ]   [ Worker Thread 4 ]
+|             |                                                                     |
+|             +-----------------------+---------------------------------------------+
+|                                     |
+|                                     v
+|                     +---------------------------------------------------------+
+|                     |                    ClientRegistry                       |
+|                     |  - std::mutex-protected std::map<uint64_t, Session>     |
+|                     +---------------------------------------------------------+
+|                                     |
+|                                     +---> [ Connection State Machine ]
+|                                     |     (UNAUTHENTICATED -> AUTHENTICATED)
+|                                     |
+|                                     v
+|                     +---------------------------------------------------------+
+|                     |              DatabaseManager (SQLite3)                  |
+|                     |  - Table: messages (id, sender, content, timestamp)     |
+|                     +---------------------------------------------------------+
++-----------------------------------------------------------------------------------+
+```
+
+---
+
+## 2. Protocol Summary
+
+AsyncTalk implements a strict binary application-level wire protocol specified in [PROTOCOL.md](PROTOCOL.md).
+
+### Wire Frame Format
+Every frame transmitted over TCP consists of a **4-byte Big-Endian Length header**, followed by a **1-byte Message Type**, and `N` bytes of payload:
+
+```text
++--------------------+------------------+------------------------------+
+| Length (4 bytes)   | Type (1 byte)    | Payload (N bytes)            |
+| uint32_t (big-end) | MessageType enum | Type-specific binary payload |
++--------------------+------------------+------------------------------+
+```
+
+### Supported Message Types
+- `LOGIN` (`0x01`): Client -> Server. Carries length-prefixed `username` and `password`.
+- `LOGIN_ACK` (`0x02`): Server -> Client. Carries status byte (`0x00` = Success, `0x01` = Invalid Credentials, `0x02` = Already Logged In, `0x03` = Error).
+- `MSG` (`0x03`): Client <-> Server. First payload byte is `MsgSubtype` (`0x01` CHAT, `0x02` USER_JOINED, `0x03` USER_LEFT).
+- `JOIN` (`0x04`): Client -> Server. Room join request.
+- `LEAVE` (`0x05`): Client -> Server. Room leave request.
+- `TERMINATE` (`0x06`): Client <-> Server. Graceful connection close.
+
+---
+
+## 3. Why Async I/O Over Thread-Per-Connection?
+
+In a traditional **thread-per-connection** architecture:
+- Each client connection allocates a dedicated OS thread.
+- **Memory Overhead**: Each thread reserves 2MB to 8MB of default stack space. 10,000 concurrent clients consume 20GB-80GB of RAM purely for thread stacks before handling any logic.
+- **CPU Overhead**: Thousands of active threads cause excessive OS kernel context-switching, thrashing CPU caches and drastically lowering throughput.
+
+In **AsyncTalk's Asynchronous I/O** architecture:
+- Non-blocking socket I/O multiplexing (`epoll` on Linux, `kqueue` on macOS, IOCP on Windows) handles thousands of concurrent socket descriptors using a single event loop core.
+- **Thread Pool Scaling**: A small worker thread pool (e.g., 4 threads) calls `io_context.run()`, maximizing multi-core CPU hardware usage without stack memory inflation or CPU context-switch churn.
+- **Memory Efficiency**: Connections are cheap state objects (`Session`), scaling easily to thousands of concurrent users.
+
+---
+
+## 4. Build & Run Instructions
+
+### Prerequisites
+- C++17 compatible compiler (`g++` >= 9 or `clang` >= 10)
+- CMake >= 3.16
+- Standalone Asio headers (included via CMake path or system package `libasio-dev`)
+
+### Building the Project
+```bash
+# Clone and enter directory
+cd async-talk
+
+# Configure CMake build directory
+cmake -B build
+
+# Build all targets
+cmake --build build
+```
+
+### Running the Server
+```bash
+./build/async-talk server
+```
+The server will start listening on port `8080` with 4 worker threads and SQLite history persistence enabled.
+
+### Running Clients
+Open separate terminal windows and launch clients:
+```bash
+./build/async-talk client
+```
+Enter username (e.g. `alice`) and password (`password123`).
+
+### Running Unit Test Suites
+```bash
+# Message encoding/decoding & string packing tests
+./build/Message_test
+
+# ClientRegistry & Session state machine tests
+./build/Registry_test
+```
+
+---
+
+## 5. Known Limitations & Future Work
+
+- **TLS Encryption (`asio::ssl`)**: Communication currently uses plain TCP. Adding TLS requires wrapping sockets in `asio::ssl::stream<asio::ip::tcp::socket>` with self-signed certificate generation (`openssl req -x509 -newkey rsa:2048 -keyout server.key -out server.crt -days 365 -nodes`).
+- **Real Password Hashing**: Passwords are currently validated using an in-memory map. Production implementation should integrate bcrypt or Argon2 password hashing.
+- **Multi-Room Channel Filtering**: Room JOIN/LEAVE messages are parsed; full multi-channel routing can be extended by adding room IDs to `Session`.
+- **Private Direct Messaging (DMs)**: Routing messages by target username.
