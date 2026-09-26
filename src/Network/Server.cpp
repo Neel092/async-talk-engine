@@ -5,19 +5,24 @@
 #include <string>
 #include <cstdint>
 #include <functional>
+#include <thread>
 
 #include <asio.hpp>
 
 #include "Network/Server.hpp"
 #include "Network/Message.hpp"
+#include "Network/Registry.hpp"
 
 using namespace std;
 
 constexpr uint32_t MAX_FRAME_SIZE = 1024 * 1024; // 1 MB max frame size
 
-void startReadHeader(shared_ptr<asio::ip::tcp::socket> socket);
+static ClientRegistry g_registry;
 
-void handleData(shared_ptr<asio::ip::tcp::socket> socket,
+void startReadHeader(uint64_t clientId, shared_ptr<asio::ip::tcp::socket> socket);
+
+void handleData(uint64_t clientId,
+                shared_ptr<asio::ip::tcp::socket> socket,
                 shared_ptr<vector<uint8_t>> data,
                 const asio::error_code &error,
                 size_t bytes_read)
@@ -26,18 +31,20 @@ void handleData(shared_ptr<asio::ip::tcp::socket> socket,
     {
         if (error == asio::error::eof || error == asio::error::connection_reset)
         {
-            cout << "Client disconnected." << endl;
+            cout << "[Client " << clientId << "] Disconnected." << endl;
         }
         else
         {
-            cerr << "Data read error: " << error.message() << endl;
+            cerr << "[Client " << clientId << "] Data read error: " << error.message() << endl;
         }
+        g_registry.remove(clientId);
         return;
     }
 
     if (data->empty())
     {
-        cerr << "Invalid frame, missing msg type" << endl;
+        cerr << "[Client " << clientId << "] Invalid frame, missing msg type" << endl;
+        g_registry.remove(clientId);
         return;
     }
 
@@ -48,39 +55,27 @@ void handleData(shared_ptr<asio::ip::tcp::socket> socket,
         vector<uint8_t> bodyPayload(data->begin() + 1, data->end());
         Message msg = Message::decodeBody(type, bodyPayload);
 
-        cout << "Received msg type: " << messageTypeToString(msg.getType())
+        cout << "[Client " << clientId << "] Received type: " << messageTypeToString(msg.getType())
              << " (" << static_cast<int>(msg.getType()) << ")"
-             << ", payload size: " << msg.getRawPayload().size() << " bytes" << endl;
-        cout << "Payload content: " << msg.getPayload() << endl;
+             << ", payload: " << msg.getPayload() << endl;
 
-        // Step 2: Async echo write-back
-        auto encoded = make_shared<vector<uint8_t>>(msg.encode());
-        asio::async_write(
-            *socket,
-            asio::buffer(*encoded),
-            [socket, encoded](const asio::error_code &ec, size_t bytes_transferred)
-            {
-                if (ec)
-                {
-                    cerr << "Async write echo error: " << ec.message() << endl;
-                }
-                else
-                {
-                    cout << "Echoed " << bytes_transferred << " bytes back to client." << endl;
-                }
-            });
+        // Step 3: Broadcast MSG type to all other clients
+        if (msg.getType() == MessageType::MSG)
+        {
+            g_registry.broadcast(clientId, msg);
+        }
     }
     catch (const std::exception &e)
     {
-        cerr << "Error decoding message payload: " << e.what() << endl;
+        cerr << "[Client " << clientId << "] Error decoding message: " << e.what() << endl;
     }
 
     // Continue reading next header from this client
-    startReadHeader(socket);
-
+    startReadHeader(clientId, socket);
 }
 
-void handleHeader(shared_ptr<asio::ip::tcp::socket> socket,
+void handleHeader(uint64_t clientId,
+                  shared_ptr<asio::ip::tcp::socket> socket,
                   shared_ptr<array<uint8_t, 4>> header,
                   const asio::error_code &error,
                   size_t bytes_read)
@@ -89,12 +84,13 @@ void handleHeader(shared_ptr<asio::ip::tcp::socket> socket,
     {
         if (error == asio::error::eof || error == asio::error::connection_reset)
         {
-            cout << "Client disconnected." << endl;
+            cout << "[Client " << clientId << "] Disconnected." << endl;
         }
         else
         {
-            cerr << "Header read error: " << error.message() << endl;
+            cerr << "[Client " << clientId << "] Header read error: " << error.message() << endl;
         }
+        g_registry.remove(clientId);
         return;
     }
 
@@ -106,7 +102,8 @@ void handleHeader(shared_ptr<asio::ip::tcp::socket> socket,
 
     if (length == 0 || length > MAX_FRAME_SIZE)
     {
-        cerr << "Invalid frame length: " << length << " bytes" << endl;
+        cerr << "[Client " << clientId << "] Invalid frame length: " << length << " bytes" << endl;
+        g_registry.remove(clientId);
         return;
     }
 
@@ -114,21 +111,21 @@ void handleHeader(shared_ptr<asio::ip::tcp::socket> socket,
     asio::async_read(
         *socket,
         asio::buffer(*data),
-        [socket, data](const asio::error_code &error, size_t bytes_read)
+        [clientId, socket, data](const asio::error_code &error, size_t bytes_read)
         {
-            handleData(socket, data, error, bytes_read);
+            handleData(clientId, socket, data, error, bytes_read);
         });
 }
 
-void startReadHeader(shared_ptr<asio::ip::tcp::socket> socket)
+void startReadHeader(uint64_t clientId, shared_ptr<asio::ip::tcp::socket> socket)
 {
     auto header = make_shared<array<uint8_t, 4>>();
     asio::async_read(
         *socket,
         asio::buffer(*header),
-        [socket, header](const asio::error_code &error, size_t bytes_read)
+        [clientId, socket, header](const asio::error_code &error, size_t bytes_read)
         {
-            handleHeader(socket, header, error, bytes_read);
+            handleHeader(clientId, socket, header, error, bytes_read);
         });
 }
 
@@ -141,15 +138,16 @@ void startAccept(asio::ip::tcp::acceptor &acceptor, asio::io_context &io)
         {
             if (!error)
             {
-                cout << "Client connected from " << socket->remote_endpoint() << endl;
-                startReadHeader(socket);
+                uint64_t clientId = g_registry.add(socket);
+                cout << "[Client " << clientId << "] Connected from " << socket->remote_endpoint() << endl;
+                startReadHeader(clientId, socket);
             }
             else
             {
                 cerr << "Accept error: " << error.message() << endl;
             }
 
-            // Immediately post next accept so server keeps accepting clients
+            // Immediately post next accept
             startAccept(acceptor, io);
         });
 }
@@ -161,9 +159,22 @@ void server()
     asio::ip::tcp::acceptor acceptor(io, endpoint);
     acceptor.set_option(asio::ip::tcp::acceptor::reuse_address(true));
 
-    cout << "Server listening on port 8080..." << endl;
+    cout << "Server listening on port 8080 with 4 thread workers..." << endl;
 
     startAccept(acceptor, io);
 
-    io.run();
+    // Thread pool of 4 workers running io.run()
+    vector<thread> workers;
+    for (int i = 0; i < 4; ++i)
+    {
+        workers.emplace_back([&io]() { io.run(); });
+    }
+
+    for (auto &t : workers)
+    {
+        if (t.joinable())
+        {
+            t.join();
+        }
+    }
 }
