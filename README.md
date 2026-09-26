@@ -48,10 +48,15 @@ AsyncTalk separates TCP byte-stream transport handling from higher-level chat pr
 +-----------------------------------------------------------------------------------+
 ```
 
-### Complete Sequence Diagram
-The sequence diagram below details the client-server interaction lifecycle from TCP connection establish, authentication, chat broadcast, and graceful termination:
+### Multi-Client Interaction Sequence Diagram
+The sequence diagram below illustrates the exact message flow between multiple clients (`Client A`, `Client B`, `Client C`) and the `Server`:
 
-![Protocol Sequence Diagram](./Docs/Final_sequence_diagram.png)
+![Multi-Client Protocol Sequence Diagram](./Docs/image-1.png)
+
+### Complete System Protocol Sequence
+The detailed system-level sequence diagram covers network socket operations, framing parsing, database persistence, and asynchronous worker execution:
+
+![Complete Protocol Sequence Diagram](./Docs/Final_sequence_diagram.png)
 
 ---
 
