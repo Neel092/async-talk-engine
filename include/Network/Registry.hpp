@@ -5,68 +5,86 @@
 #include <mutex>
 #include <vector>
 #include <cstdint>
+#include <string>
 #include <asio.hpp>
 
 #include "Network/Message.hpp"
+#include "Network/Session.hpp"
 
 class ClientRegistry
 {
 private:
     std::mutex mutex_;
     uint64_t next_id_{1};
-    std::map<uint64_t, std::shared_ptr<asio::ip::tcp::socket>> clients_;
+    std::map<uint64_t, std::shared_ptr<Session>> sessions_;
 
 public:
     ClientRegistry() = default;
 
-    uint64_t add(std::shared_ptr<asio::ip::tcp::socket> socket)
+    std::shared_ptr<Session> add(std::shared_ptr<asio::ip::tcp::socket> socket)
     {
         std::lock_guard<std::mutex> lock(mutex_);
         uint64_t id = next_id_++;
-        clients_[id] = socket;
-        return id;
+        auto session = std::make_shared<Session>(id, socket);
+        sessions_[id] = session;
+        return session;
     }
 
     void remove(uint64_t id)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        clients_.erase(id);
+        sessions_.erase(id);
+    }
+
+    std::shared_ptr<Session> get(uint64_t id)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = sessions_.find(id);
+        if (it != sessions_.end())
+        {
+            return it->second;
+        }
+        return nullptr;
+    }
+
+    bool isUsernameLoggedIn(const std::string &username)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto &[id, session] : sessions_)
+        {
+            if (session->isAuthenticated() && session->getUsername() == username)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     size_t size()
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        return clients_.size();
+        return sessions_.size();
     }
 
     void broadcast(uint64_t sender_id, const Message &msg)
     {
-        auto encoded = std::make_shared<std::vector<uint8_t>>(msg.encode());
-        std::vector<std::shared_ptr<asio::ip::tcp::socket>> targets;
+        std::vector<std::shared_ptr<Session>> targets;
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            for (const auto &[id, socket] : clients_)
+            for (const auto &[id, session] : sessions_)
             {
-                if (id != sender_id)
+                if (id != sender_id && session->isAuthenticated())
                 {
-                    targets.push_back(socket);
+                    targets.push_back(session);
                 }
             }
         }
 
-        for (auto &socket : targets)
+        for (auto &session : targets)
         {
-            asio::async_write(
-                *socket,
-                asio::buffer(*encoded),
-                [encoded](const asio::error_code &ec, size_t)
-                {
-                    if (ec)
-                    {
-                        // Write error, socket cleanup handled by read loop
-                    }
-                });
+            session->send(msg);
         }
     }
 };
+

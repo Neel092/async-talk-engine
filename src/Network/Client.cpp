@@ -100,20 +100,92 @@ void client()
     }
 
     cout << "Connected to server at 127.0.0.1:8080\n";
-    cout << "Enter username: ";
+    cout << "Username: " << flush;
     string username;
     if (!getline(cin, username) || username.empty())
     {
-        username = "User";
+        username = "alice";
+    }
+
+    cout << "Password: " << flush;
+    string password;
+    if (!getline(cin, password) || password.empty())
+    {
+        password = "password123";
+    }
+
+    // Prepare and send LOGIN message (PROTOCOL.md Section 5)
+    vector<uint8_t> loginPayload;
+    Message::appendString(loginPayload, username);
+    Message::appendString(loginPayload, password);
+
+    Message loginMsg(MessageType::LOGIN, loginPayload);
+    auto loginEncoded = loginMsg.encode();
+    asio::write(*socket, asio::buffer(loginEncoded), ec);
+    if (ec)
+    {
+        cerr << "Failed to send LOGIN message: " << ec.message() << endl;
+        return;
+    }
+
+    // Read LOGIN_ACK synchronously before starting async thread (PROTOCOL.md Section 6)
+    array<uint8_t, 4> headerBuf;
+    asio::read(*socket, asio::buffer(headerBuf), ec);
+    if (ec)
+    {
+        cerr << "Failed to read LOGIN_ACK header: " << ec.message() << endl;
+        return;
+    }
+
+    uint32_t ackLen = 0;
+    for (size_t i = 0; i < 4; ++i)
+    {
+        ackLen = (ackLen << 8) | headerBuf[i];
+    }
+
+    vector<uint8_t> ackBody(ackLen);
+    asio::read(*socket, asio::buffer(ackBody), ec);
+    if (ec || ackBody.empty())
+    {
+        cerr << "Failed to read LOGIN_ACK body: " << ec.message() << endl;
+        return;
+    }
+
+    uint8_t ackType = ackBody[0];
+    if (ackType != static_cast<uint8_t>(MessageType::LOGIN_ACK))
+    {
+        cerr << "Unexpected response type: " << static_cast<int>(ackType) << endl;
+        return;
+    }
+
+    uint8_t status = (ackBody.size() > 1) ? ackBody[1] : 0x03;
+    if (status == 0x00)
+    {
+        cout << ">>> Login successful as '" << username << "'! <<<\n";
+    }
+    else if (status == 0x01)
+    {
+        cerr << ">>> Login failed: Invalid credentials. <<<\n";
+        return;
+    }
+    else if (status == 0x02)
+    {
+        cerr << ">>> Login failed: User already logged in. <<<\n";
+        return;
+    }
+    else
+    {
+        cerr << ">>> Login failed: Server error. <<<\n";
+        return;
     }
 
     // Start async reading loop
     clientReadHeader(socket);
 
-    // Run io_context in a background thread so stdin doesn't block incoming network frames
+    // Run io_context in background thread
     thread ioThread([&io]() { io.run(); });
 
-    cout << "Logged in as '" << username << "'. Type messages below (/quit to exit):\n> " << flush;
+    cout << "Type chat messages below (/quit to exit):\n> " << flush;
 
     string line;
     while (getline(cin, line))

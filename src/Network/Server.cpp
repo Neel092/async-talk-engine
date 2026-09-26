@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <functional>
 #include <thread>
+#include <map>
 
 #include <asio.hpp>
 
 #include "Network/Server.hpp"
 #include "Network/Message.hpp"
 #include "Network/Registry.hpp"
+#include "Network/Session.hpp"
 
 using namespace std;
 
@@ -19,31 +21,94 @@ constexpr uint32_t MAX_FRAME_SIZE = 1024 * 1024; // 1 MB max frame size
 
 static ClientRegistry g_registry;
 
-void startReadHeader(uint64_t clientId, shared_ptr<asio::ip::tcp::socket> socket);
+// In-memory user credentials database. Future work: real password hashing (e.g. bcrypt/Argon2)
+static map<string, string> g_userDb = {
+    {"alice", "password123"},
+    {"bob", "password123"},
+    {"charlie", "password123"}};
 
-void handleData(uint64_t clientId,
-                shared_ptr<asio::ip::tcp::socket> socket,
+void startReadHeader(shared_ptr<Session> session);
+
+void handleLogin(shared_ptr<Session> session, const Message &msg)
+{
+    vector<uint8_t> ackPayload(1, 0x03); // Default server error
+
+    try
+    {
+        const auto &rawPayload = msg.getRawPayload();
+        size_t offset = 0;
+        string username = Message::readString(rawPayload, offset);
+        string password = Message::readString(rawPayload, offset);
+
+        if (g_registry.isUsernameLoggedIn(username))
+        {
+            cout << "[Session " << session->getId() << "] Login failed: username '" << username << "' already logged in." << endl;
+            ackPayload[0] = 0x02; // Username already logged in
+        }
+        else
+        {
+            auto it = g_userDb.find(username);
+            bool valid = false;
+            if (it != g_userDb.end())
+            {
+                valid = (it->second == password);
+            }
+            else
+            {
+                // Auto-register new users on first login for user convenience
+                g_userDb[username] = password;
+                valid = true;
+            }
+
+            if (valid)
+            {
+                session->setState(ConnectionState::AUTHENTICATED);
+                session->setUsername(username);
+                ackPayload[0] = 0x00; // Success
+                cout << "[Session " << session->getId() << "] User '" << username << "' logged in successfully." << endl;
+            }
+            else
+            {
+                cout << "[Session " << session->getId() << "] Login failed: invalid credentials for '" << username << "'." << endl;
+                ackPayload[0] = 0x01; // Invalid credentials
+            }
+        }
+    }
+    catch (const std::exception &e)
+    {
+        cerr << "[Session " << session->getId() << "] Malformed LOGIN payload: " << e.what() << endl;
+        ackPayload[0] = 0x03; // Server error
+    }
+
+    Message ackMsg(MessageType::LOGIN_ACK, ackPayload);
+    session->send(ackMsg);
+}
+
+void handleData(shared_ptr<Session> session,
                 shared_ptr<vector<uint8_t>> data,
                 const asio::error_code &error,
                 size_t bytes_read)
 {
+    uint64_t clientId = session->getId();
+
     if (error)
     {
         if (error == asio::error::eof || error == asio::error::connection_reset)
         {
-            cout << "[Client " << clientId << "] Disconnected." << endl;
+            cout << "[Session " << clientId << "] Disconnected." << endl;
         }
         else
         {
-            cerr << "[Client " << clientId << "] Data read error: " << error.message() << endl;
+            cerr << "[Session " << clientId << "] Read error: " << error.message() << endl;
         }
+        session->setState(ConnectionState::TERMINATED);
         g_registry.remove(clientId);
         return;
     }
 
     if (data->empty())
     {
-        cerr << "[Client " << clientId << "] Invalid frame, missing msg type" << endl;
+        cerr << "[Session " << clientId << "] Invalid empty frame" << endl;
         g_registry.remove(clientId);
         return;
     }
@@ -55,41 +120,77 @@ void handleData(uint64_t clientId,
         vector<uint8_t> bodyPayload(data->begin() + 1, data->end());
         Message msg = Message::decodeBody(type, bodyPayload);
 
-        cout << "[Client " << clientId << "] Received type: " << messageTypeToString(msg.getType())
-             << " (" << static_cast<int>(msg.getType()) << ")"
-             << ", payload: " << msg.getPayload() << endl;
+        cout << "[Session " << clientId << "] Message type: " << messageTypeToString(msg.getType())
+             << " (" << static_cast<int>(msg.getType()) << ")" << endl;
 
-        // Step 3: Broadcast MSG type to all other clients
-        if (msg.getType() == MessageType::MSG)
+        // Connection State Machine enforcement (PROTOCOL.md Section 13 & 14)
+        if (session->getState() == ConnectionState::UNAUTHENTICATED)
         {
-            g_registry.broadcast(clientId, msg);
+            if (msg.getType() == MessageType::LOGIN)
+            {
+                handleLogin(session, msg);
+            }
+            else if (msg.getType() == MessageType::TERMINATE)
+            {
+                session->setState(ConnectionState::TERMINATED);
+                g_registry.remove(clientId);
+                return;
+            }
+            else
+            {
+                cerr << "[Session " << clientId << "] Rejected message type "
+                     << messageTypeToString(msg.getType()) << ": client unauthenticated." << endl;
+            }
+        }
+        else if (session->getState() == ConnectionState::AUTHENTICATED)
+        {
+            if (msg.getType() == MessageType::MSG)
+            {
+                // Broadcast chat message to other authenticated clients
+                g_registry.broadcast(clientId, msg);
+            }
+            else if (msg.getType() == MessageType::TERMINATE)
+            {
+                session->setState(ConnectionState::TERMINATED);
+                g_registry.remove(clientId);
+                return;
+            }
+            else if (msg.getType() == MessageType::LOGIN)
+            {
+                cerr << "[Session " << clientId << "] Rejected LOGIN: already authenticated." << endl;
+            }
         }
     }
     catch (const std::exception &e)
     {
-        cerr << "[Client " << clientId << "] Error decoding message: " << e.what() << endl;
+        cerr << "[Session " << clientId << "] Error processing message: " << e.what() << endl;
     }
 
-    // Continue reading next header from this client
-    startReadHeader(clientId, socket);
+    // Continue reading next header from this client if not terminated
+    if (session->getState() != ConnectionState::TERMINATED)
+    {
+        startReadHeader(session);
+    }
 }
 
-void handleHeader(uint64_t clientId,
-                  shared_ptr<asio::ip::tcp::socket> socket,
+void handleHeader(shared_ptr<Session> session,
                   shared_ptr<array<uint8_t, 4>> header,
                   const asio::error_code &error,
                   size_t bytes_read)
 {
+    uint64_t clientId = session->getId();
+
     if (error)
     {
         if (error == asio::error::eof || error == asio::error::connection_reset)
         {
-            cout << "[Client " << clientId << "] Disconnected." << endl;
+            cout << "[Session " << clientId << "] Disconnected." << endl;
         }
         else
         {
-            cerr << "[Client " << clientId << "] Header read error: " << error.message() << endl;
+            cerr << "[Session " << clientId << "] Header read error: " << error.message() << endl;
         }
+        session->setState(ConnectionState::TERMINATED);
         g_registry.remove(clientId);
         return;
     }
@@ -102,30 +203,31 @@ void handleHeader(uint64_t clientId,
 
     if (length == 0 || length > MAX_FRAME_SIZE)
     {
-        cerr << "[Client " << clientId << "] Invalid frame length: " << length << " bytes" << endl;
+        cerr << "[Session " << clientId << "] Invalid frame length: " << length << " bytes" << endl;
+        session->setState(ConnectionState::TERMINATED);
         g_registry.remove(clientId);
         return;
     }
 
     auto data = make_shared<vector<uint8_t>>(length);
     asio::async_read(
-        *socket,
+        *session->getSocket(),
         asio::buffer(*data),
-        [clientId, socket, data](const asio::error_code &error, size_t bytes_read)
+        [session, data](const asio::error_code &error, size_t bytes_read)
         {
-            handleData(clientId, socket, data, error, bytes_read);
+            handleData(session, data, error, bytes_read);
         });
 }
 
-void startReadHeader(uint64_t clientId, shared_ptr<asio::ip::tcp::socket> socket)
+void startReadHeader(shared_ptr<Session> session)
 {
     auto header = make_shared<array<uint8_t, 4>>();
     asio::async_read(
-        *socket,
+        *session->getSocket(),
         asio::buffer(*header),
-        [clientId, socket, header](const asio::error_code &error, size_t bytes_read)
+        [session, header](const asio::error_code &error, size_t bytes_read)
         {
-            handleHeader(clientId, socket, header, error, bytes_read);
+            handleHeader(session, header, error, bytes_read);
         });
 }
 
@@ -138,9 +240,9 @@ void startAccept(asio::ip::tcp::acceptor &acceptor, asio::io_context &io)
         {
             if (!error)
             {
-                uint64_t clientId = g_registry.add(socket);
-                cout << "[Client " << clientId << "] Connected from " << socket->remote_endpoint() << endl;
-                startReadHeader(clientId, socket);
+                auto session = g_registry.add(socket);
+                cout << "[Session " << session->getId() << "] Connected from " << socket->remote_endpoint() << endl;
+                startReadHeader(session);
             }
             else
             {
@@ -163,7 +265,6 @@ void server()
 
     startAccept(acceptor, io);
 
-    // Thread pool of 4 workers running io.run()
     vector<thread> workers;
     for (int i = 0; i < 4; ++i)
     {
