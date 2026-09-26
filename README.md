@@ -15,7 +15,7 @@ AsyncTalk separates TCP byte-stream transport handling from higher-level chat pr
 ### Sequence Diagram
 The sequence diagram below illustrates the complete connection lifecycle and message interaction flow:
 
-![Sequence Diagram](./Docs/sequence_diagram.png)
+![Sequence Diagram](./Docs/Sequence_diagram_final.png)
 
 ---
 
