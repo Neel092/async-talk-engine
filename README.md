@@ -4,8 +4,13 @@
 
 ---
 
-## 1. Architecture Overview
+## 1. Architecture & Protocol Sequence
 
+AsyncTalk separates TCP byte-stream transport handling from higher-level chat protocol message parsing and connection state management:
+
+![Transport vs Protocol Separation](./Docs/image-3.png)
+
+### High-Level Architecture
 ```text
 +-----------------------------------------------------------------------------------+
 |                                 AsyncTalk Architecture                             |
@@ -43,14 +48,21 @@
 +-----------------------------------------------------------------------------------+
 ```
 
+### Complete Sequence Diagram
+The sequence diagram below details the client-server interaction lifecycle from TCP connection establish, authentication, chat broadcast, and graceful termination:
+
+![Protocol Sequence Diagram](./Docs/Final_sequence_diagram.png)
+
 ---
 
-## 2. Protocol Summary
+## 2. Protocol Specification & Framing
 
 AsyncTalk implements a strict binary application-level wire protocol specified in [PROTOCOL.md](PROTOCOL.md).
 
 ### Wire Frame Format
 Every frame transmitted over TCP consists of a **4-byte Big-Endian Length header**, followed by a **1-byte Message Type**, and `N` bytes of payload:
+
+![Message Framing](./Docs/message_framing.png)
 
 ```text
 +--------------------+------------------+------------------------------+
@@ -58,6 +70,16 @@ Every frame transmitted over TCP consists of a **4-byte Big-Endian Length header
 | uint32_t (big-end) | MessageType enum | Type-specific binary payload |
 +--------------------+------------------+------------------------------+
 ```
+
+### LOGIN Payload Encoding
+For authentication requests (`LOGIN`), strings are serialized using `uint16_t` network byte-order length prefixes:
+
+![LOGIN Payload Format](./Docs/image.png)
+
+### Connection State Machine
+The server enforces connection states per client session (`UNAUTHENTICATED` -> `AUTHENTICATED` -> `TERMINATED`), rejecting unauthorized action types from unauthenticated connections:
+
+![Connection State Machine](./Docs/image-2.png)
 
 ### Supported Message Types
 - `LOGIN` (`0x01`): Client -> Server. Carries length-prefixed `username` and `password`.
