@@ -1,6 +1,6 @@
 # AsyncTalk Engine: C++ Asynchronous TCP Chat Server
 
-[![Build and Test](https://github.com/Neel092/async-talk/actions/workflows/build.yml/badge.svg)](https://github.com/Neel092/async-talk-engine/blob/main/.github/workflows/build.yml)
+[![Build and Test](https://github.com/Neel092/async-talk-engine/actions/workflows/build.yml/badge.svg)](https://github.com/Neel092/async-talk-engine/blob/main/.github/workflows/build.yml)
 
 **AsyncTalk** is a high-performance, multithreaded asynchronous TCP chat server and non-blocking terminal client written in C++17 using the **Asio** C++ library, featuring custom binary length-prefixed protocol framing, thread-safe session state machine management, and SQLite-backed message history persistence.
 
